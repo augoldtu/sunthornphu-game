@@ -1,0 +1,527 @@
+<!DOCTYPE html>
+<html lang="th">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>เกม AR ตอบคำถามวันสุนทรภู่ - โรงเรียนบ้านหนองตะขบ</title>
+    
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Sarabun:wght@400;700&family=Mitr:wght@400;600&display=swap" rel="stylesheet">
+
+    <script src="https://cdn.jsdelivr.net/npm/@mediapipe/camera_utils/camera_utils.js" crossorigin="anonymous"></script>
+    <script src="https://cdn.jsdelivr.net/npm/@mediapipe/hands/hands.js" crossorigin="anonymous"></script>
+
+    <style>
+        * { box-sizing: border-box; }
+        body, html {
+            margin: 0; padding: 0; width: 100%; height: 100%;
+            overflow: hidden; font-family: 'Sarabun', sans-serif;
+            background-color: #000;
+        }
+        #container {
+            position: relative; width: 100%; height: 100%;
+        }
+        #webcam {
+            display: none; width: 100%; height: 100%; transform: scaleX(-1);
+        }
+        #gameCanvas {
+            position: absolute; top: 0; left: 0; width: 100%; height: 100%; z-index: 10;
+        }
+        #startScreen {
+            position: absolute; top: 0; left: 0; width: 100%; height: 100%;
+            background: linear-gradient(135deg, #1e3c72 0%, #2a5298 100%);
+            display: flex; flex-direction: column; justify-content: center; align-items: center;
+            z-index: 100; color: white; text-align: center; padding: 20px;
+        }
+        .btn {
+            font-family: 'Mitr', sans-serif; font-size: 24px; padding: 15px 40px;
+            background: #ff4757; color: white; border: none; border-radius: 50px;
+            cursor: pointer; box-shadow: 0 10px 20px rgba(0,0,0,0.3); transition: 0.2s;
+            margin-top: 20px; z-index: 200;
+        }
+        .btn:hover { transform: scale(1.05); background: #ff6b81; }
+        .btn:disabled { background: #a4b0be; cursor: not-allowed; transform: none; }
+        #loadingText { font-size: 18px; color: #dfe4ea; margin-top: 10px; }
+        
+        .time-selector {
+            margin-top: 15px; display: flex; gap: 15px; justify-content: center;
+        }
+        .time-btn {
+            font-family: 'Mitr', sans-serif; font-size: 18px; padding: 10px 25px;
+            background: rgba(255,255,255,0.2); color: white; border: 2px solid white;
+            border-radius: 20px; cursor: pointer; transition: 0.2s;
+        }
+        .time-btn.active {
+            background: #ffa502; border-color: #ffa502; box-shadow: 0 0 15px #ffa502;
+        }
+        .credit {
+            position: absolute; bottom: 15px; font-size: 14px; color: rgba(255,255,255,0.6);
+            letter-spacing: 0.5px;
+        }
+        #restartBtn {
+            position: absolute; top: 60%; left: 50%; transform: translate(-50%, -50%);
+            display: none; background: #2ed573; z-index: 100;
+        }
+        #restartBtn:hover { background: #26af5f; transform: translate(-50%, -50%) scale(1.05); }
+    </style>
+</head>
+<body>
+
+<div id="container">
+    <video id="webcam" autoplay playsinline></video>
+    <canvas id="gameCanvas"></canvas>
+    <button class="btn" id="restartBtn">🔄 เริ่มเกมใหม่</button>
+
+    <div id="startScreen">
+        <img id="logoImgStart" src="logo.png" style="width: 120px; height: 120px; margin-bottom: 15px; filter: drop-shadow(0px 4px 8px rgba(0,0,0,0.3));" alt="ตราโรงเรียน">
+        
+        <h1 style="font-family: 'Mitr', sans-serif; font-size: 38px; margin: 0 0 5px 0; text-shadow: 2px 4px 0px rgba(0,0,0,0.2); color: #ffeaa7;">
+            เกมตอบคำถามสุดมัน วันสุนทรภู่
+        </h1>
+        <h2 style="font-family: 'Mitr', sans-serif; font-size: 24px; margin: 0 0 15px 0; font-weight: 400; color: #ffffff;">
+            โรงเรียนบ้านหนองตะขบ
+        </h2>
+        <p style="font-size: 18px; max-width: 550px; margin: 0 0 15px 0; color: #f1f2f6;">คำตอบสั้นกระชับในบับเบิ้ล รองรับการใช้ทั้งสองมือพร้อมกันเลยจ้า!</p>
+        
+        <div style="font-family: 'Mitr', sans-serif; font-size: 18px; margin-bottom: 5px;">⏱️ เลือกเวลาในการเล่นต่อรอบ:</div>
+        <div class="time-selector">
+            <button class="time-btn active" onclick="selectTime(30)">30 วินาที</button>
+            <button class="time-btn" onclick="selectTime(40)">40 วินาที</button>
+            <button class="time-btn" onclick="selectTime(60)">60 วินาที</button>
+        </div>
+
+        <button class="btn" id="startBtn" disabled>กำลังโหลดระบบ AR...</button>
+        <div id="loadingText">กรุณารอสักครู่...</div>
+        
+        <div class="credit">ผู้พัฒนา : ครูเนรมิต เหล็กคงสันเทียะ</div>
+    </div>
+</div>
+
+<script>
+const schoolLogo = new Image();
+schoolLogo.src = 'logo.png';
+
+// --- คลังคำถามปรับคำตอบให้สั้นกระชับ เพื่อให้อยู่ในบับเบิ้ลได้ครบคำถ้วน ---
+const fullQuestionBank = [
+    { type: "ประวัติส่วนตัว", q: "สุนทรภู่ เด่นดังในด้านใดมากที่สุด?", a: ["แต่งกลอน", "วาดรูป", "ร้องเพลง", "เล่นดนตรี"], correct: 0 },
+    { type: "ประวัติส่วนตัว", q: "วันสุนทรภู่ ตรงกับเดือนอะไรของทุกปี?", a: ["มิถุนายน", "มกราคม", "เมษายน", "ธันวาคม"], correct: 0 },
+    { type: "ประวัติส่วนตัว", q: "ข้อใดคือชื่อเล่นจริงๆ ของสุนทรภู่?", a: ["ภู่", "แก้ว", "โต้ง", "แดง"], correct: 0 },
+    { type: "ประวัติส่วนตัว", q: "สุนทรภู่ เกิดในยุคสมัยของจังหวัดใด?", a: ["กรุงเทพฯ", "สุโขทัย", "อยุธยา", "เชียงใหม่"], correct: 0 },
+    { type: "ประวัติส่วนตัว", q: "คำว่า 'ภู่' ในชื่อสุนทรภู่ แปลว่าตัวอะไร?", a: ["แมลงภู่", "ผีเสื้อ", "นกแก้ว", "ปลาหมึก"], correct: 0 },
+    { type: "ประวัติส่วนตัว", q: "สุนทรภู่ ได้รับการยกย่องว่าเป็นกวีระดับใด?", a: ["ระดับโลก", "ระดับโรงเรียน", "ดารา", "นักวิทยาศาสตร์"], correct: 0 },
+    { type: "ประวัติส่วนตัว", q: "อนุสาวรีย์สุนทรภู่ตั้งอยู่ที่จังหวัดใด?", a: ["ระยอง", "ภูเก็ต", "เชียงราย", "ขอนแก่น"], correct: 0 },
+    { type: "ประวัติส่วนตัว", q: "ในวัยเด็ก สุนทรภู่เรียนหนังสือที่ไหน?", a: ["เรียนที่วัด", "เรียนออนไลน์", "ห้างสรรพสินค้า", "สนามเด็กเล่น"], correct: 0 },
+    { type: "ประวัติส่วนตัว", q: "เวลาสุนทรภู่เดินทางไปต่างจังหวัด จะชอบแต่งสิ่งใด?", a: ["กลอนนิราศ", "เพลงแร็ป", "นิทานอีสป", "การ์ตูนช่อง"], correct: 0 },
+    { type: "ประวัติส่วนตัว", q: "สุนทรภู่เคยบวชเป็นอะไรเพื่อศึกษาธรรมะ?", a: ["พระภิกษุ", "สามเณรน้อย", "แม่ชี", "ปู่ฤๅษี"], correct: 0 },
+    { type: "ประวัติส่วนตัว", q: "ผลงานกลอนของสุนทรภู่ มักจะให้สิ่งใดกับเด็กๆ?", a: ["คติสอนใจ", "เลขใบ้หวย", "สูตรคณิตศาสตร์", "วิธีเล่นเกม"], correct: 0 },
+    { type: "ประวัติส่วนตัว", q: "สุนทรภู่รับราชการทำหน้าที่เกี่ยวกับอะไรในวัง?", a: ["เขียนบทกลอน", "ทำอาหาร", "กวาดสนาม", "ดูแลม้าศึก"], correct: 0 },
+    { type: "ประวัติส่วนตัว", q: "หนังสือกลอนชื่อ 'สุภาษิตสอนหญิง' สอนเรื่องใด?", a: ["เป็นเด็กดี", "วาดรูปสวย", "ทำขนมอร่อย", "ว่ายน้ำเก่ง"], correct: 0 },
+    { type: "ประวัติส่วนตัว", q: "นิราศที่มีชื่อเสียงมากของสุนทรภู่ชื่อว่าอะไร?", a: ["นิราศภูเขาทอง", "นิราศภูเขาไฟ", "นิราศทะเลทราย", "นิราศน้ำตก"], correct: 0 },
+    { type: "ประวัติส่วนตัว", q: "ตอนสุนทรภู่แก่ตัวลง ได้รับบรรดาศักดิ์สุดท้ายชื่ออะไร?", a: ["พระสุนทรโวหาร", "ขุนสุนทรขี้เล่น", "หลวงภู่ใจดี", "พระยาคำกลอน"], correct: 0 },
+    { type: "คำถามเกี่ยวกับบทประพันธ์", q: "พระอภัยมณี มีวิชาวิเศษคือการทำอะไร?", a: ["เป่าปี่เวทมนตร์", "ดีดขิมเต้นรำ", "ดีดกีตาร์แร็ป", "เป่าขลุ่ยเรียกนก"], correct: 0 },
+    { type: "คำถามเกี่ยวกับบทประพันธ์", q: "สุดสาคร ขี่สัตว์วิเศษตัวใดเป็นพาหนะ?", a: ["ม้านิลมังกร", "ม้าลายสายฟ้า", "ยูนิคอร์น", "ช้างสามเศียร"], correct: 0 },
+    { type: "คำถามเกี่ยวกับบทประพันธ์", q: "นางผีเสื้อสมุทร สามารถแปลงร่างเป็นอะไรได้?", a: ["หญิงสาวแสนสวย", "นางเงือกมีหาง", "ลูกหมาตัวเล็ก", "นกอินทรีทอง"], correct: 0 },
+    { type: "คำถามเกี่ยวกับบทประพันธ์", q: "คุณตาที่คอยช่วยชีวิตสุดสาครตอนตกเหวคือใคร?", a: ["พระฤๅษี", "ซานตาคลอส", "หนุมาน", "ชีเปลือย"], correct: 0 },
+    { type: "คำถามเกี่ยวกับบทประพันธ์", q: "แม่ของสุดสาครเป็นครึ่งคนครึ่งปลา คือใคร?", a: ["นางเงือก", "ผีเสื้อสมุทร", "พญานาค", "นางยักษ์"], correct: 0 },
+    { type: "คำถามเกี่ยวกับบทประพันธ์", q: "สินสมุทร เป็นพี่ชายต่างแม่ของใคร?", a: ["สุดสาคร", "พระอภัยมณี", "ศรีสุวรรณ", "ขุนช้าง"], correct: 0 },
+    { type: "คำถามเกี่ยวกับบทประพันธ์", q: "คนที่ไม่มีเสื้อผ้าใส่ และหลอกเอาม้านิลมังกรไปคือใคร?", a: ["ชีเปลือย", "โจรสลัด", "ยักษ์นนทก", "พรานบุญ"], correct: 0 },
+    { type: "คำถามเกี่ยวกับบทประพันธ์", q: "สัตว์วิเศษ 'ม้านิลมังกร' มีหางเหมือนสัตว์ชนิดใด?", a: ["หางมังกร", "หางสุนัข", "หางกระต่าย", "หางลิง"], correct: 0 },
+    { type: "คำถามเกี่ยวกับบทประพันธ์", q: "นางผีเสื้อสมุทร อาศัยอยู่ในสถานที่ใด?", a: ["ถ้ำใต้ทะเล", "ปราสาทก้อนเมฆ", "บ้านต้นไม้", "ห้างสรรพสินค้า"], correct: 0 },
+    { type: "คำถามเกี่ยวกับบทประพันธ์", q: "ศรีสุวรรณ น้องชายพระอภัยมณี มีอาวุธคู่ใจคืออะไร?", a: ["กระบี่ดาบ", "ปืนเลเซอร์", "ธนูวิเศษ", "ขวานยักษ์"], correct: 0 },
+    { type: "คำถามเกี่ยวกับบทประพันธ์", q: "เกาะที่เงียบสงบและมีเวทมนตร์ป้องกันยักษ์ชื่อว่าอะไร?", a: ["เกาะแก้วพิสดาร", "เกาะตาชัย", "เกาะเชจู", "เกาะมหาสมบัติ"], correct: 0 },
+    { type: "คำถามเกี่ยวกับบทประพันธ์", q: "นิทานเรื่อง พระอภัยมณี สอนให้เด็กๆ ระวังเรื่องใด?", a: ["อย่าไว้ใจคนง่าย", "ห้ามกินของหวาน", "ห้ามตื่นสาย", "ให้ขยันออมเงิน"], correct: 0 },
+    { type: "คำถามเกี่ยวกับบทประพันธ์", q: "ม้านิลมังกร ตัวมีเกล็ดสีอะไรตามชื่อ?", a: ["สีดำนิล", "สีชมพู", "สีทองคำขาว", "สีแดงเพลิง"], correct: 0 },
+    { type: "คำถามเกี่ยวกับบทประพันธ์", q: "ลูกครึ่งมนุษย์กับยักษ์ที่มีตาแดงโตและว่ายน้ำเก่งคือใคร?", a: ["สินสมุทร", "สุดสาคร", "หนุมาน", "ชีเปลือย"], correct: 0 },
+    { type: "คำถามเกี่ยวกับบทประพันธ์", q: "ใครเป็นคนพาลูกเงือกและพระอภัยมณีหนีนางยักษ์?", a: ["ครอบครัวเงือก", "คุณตาฤๅษี", "สุดสาคร", "ชีเปลือย"], correct: 0 }
+];
+
+let roundQuestions = []; 
+let currentQuestionIndex = 0;
+let score = 0;
+let gameState = "START"; 
+let bubbles = [];
+let feedbackMessage = "";
+let feedbackTimer = 0;
+let feedbackColor = "#fff";
+let selectedRoundTime = 30; 
+let gameTimer = 0; 
+let lastTime = 0;
+let isAnswerLocked = false; 
+let lockTimer = 0;
+
+const audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+function playSound(type) {
+    if (audioCtx.state === 'suspended') audioCtx.resume();
+    const osc = audioCtx.createOscillator();
+    const gain = audioCtx.createGain();
+    osc.connect(gain); gain.connect(audioCtx.destination);
+
+    if (type === 'pop') {
+        osc.type = 'sine'; osc.frequency.setValueAtTime(400, audioCtx.currentTime);
+        osc.frequency.exponentialRampToValueAtTime(1200, audioCtx.currentTime + 0.15);
+        gain.gain.setValueAtTime(0.3, audioCtx.currentTime);
+        gain.gain.linearRampToValueAtTime(0, audioCtx.currentTime + 0.15);
+        osc.start(); osc.stop(audioCtx.currentTime + 0.15);
+    } else if (type === 'correct') {
+        osc.type = 'triangle';
+        osc.frequency.setValueAtTime(523.25, audioCtx.currentTime);
+        osc.frequency.setValueAtTime(659.25, audioCtx.currentTime + 0.1);
+        osc.frequency.setValueAtTime(783.99, audioCtx.currentTime + 0.2);
+        gain.gain.setValueAtTime(0.2, audioCtx.currentTime);
+        gain.gain.linearRampToValueAtTime(0, audioCtx.currentTime + 0.4);
+        osc.start(); osc.stop(audioCtx.currentTime + 0.4);
+    } else if (type === 'wrong') {
+        osc.type = 'sawtooth'; osc.frequency.setValueAtTime(220, audioCtx.currentTime);
+        osc.frequency.linearRampToValueAtTime(110, audioCtx.currentTime + 0.3);
+        gain.gain.setValueAtTime(0.2, audioCtx.currentTime);
+        gain.gain.linearRampToValueAtTime(0, audioCtx.currentTime + 0.3);
+        osc.start(); osc.stop(audioCtx.currentTime + 0.3);
+    }
+}
+
+const video = document.getElementById('webcam');
+const canvas = document.getElementById('gameCanvas');
+const ctx = canvas.getContext('2d');
+const restartBtn = document.getElementById('restartBtn');
+
+function resizeCanvas() {
+    canvas.width = window.innerWidth; canvas.height = window.innerHeight;
+}
+window.addEventListener('resize', resizeCanvas);
+resizeCanvas();
+
+function selectTime(seconds) {
+    selectedRoundTime = seconds;
+    document.querySelectorAll('.time-btn').forEach(btn => {
+        btn.classList.remove('active');
+        if(btn.innerText.includes(seconds)) btn.classList.add('active');
+    });
+}
+
+const bubbleColors = [
+    { bg: 'rgba(255, 71, 87, 0.75)', stroke: '#ff6b81', glow: '#ff4757' },
+    { bg: 'rgba(46, 213, 115, 0.75)', stroke: '#2ed573', glow: '#2ecc71' },
+    { bg: 'rgba(30, 144, 255, 0.75)', stroke: '#54a0ff', glow: '#1e90ff' },
+    { bg: 'rgba(255, 165, 2, 0.75)', stroke: '#ff7f50', glow: '#ffa502' }
+];
+
+class Bubble {
+    constructor(text, isCorrect, index) {
+        this.text = text;
+        this.isCorrect = isCorrect;
+        this.radius = 75;
+        this.x = (canvas.width / 5) * (index + 1);
+        this.y = canvas.height - 200 - (Math.random() * 150);
+        
+        let angle = Math.random() * Math.PI * 2;
+        let speed = 0.4 + Math.random() * 0.3; 
+        this.vx = Math.cos(angle) * speed;
+        this.vy = Math.sin(angle) * speed;
+        
+        this.color = bubbleColors[index % bubbleColors.length];
+        this.isPopped = false;
+        this.popScale = 1.0;
+    }
+
+    update() {
+        if (!this.isPopped) {
+            if (!isAnswerLocked) {
+                this.x += this.vx;
+                this.y += this.vy;
+
+                if (this.x - this.radius < 0) {
+                    this.x = this.radius; this.vx *= -1;
+                } else if (this.x + this.radius > canvas.width) {
+                    this.x = canvas.width - this.radius; this.vx *= -1;
+                }
+
+                let topLimit = 195;
+                if (this.y - this.radius < topLimit) {
+                    this.y = topLimit + this.radius; this.vy *= -1;
+                } else if (this.y + this.radius > canvas.height) {
+                    this.y = canvas.height - this.radius; this.vy *= -1;
+                }
+            }
+        } else {
+            this.popScale += 0.1;
+            if (this.popScale > 1.5) return false;
+        }
+        return true;
+    }
+
+    draw() {
+        ctx.save();
+        ctx.translate(this.x, this.y);
+        ctx.scale(this.popScale, this.popScale);
+
+        if (!this.isPopped) {
+            ctx.shadowBlur = 20; ctx.shadowColor = this.color.glow;
+            let gradient = ctx.createRadialGradient(-15, -15, 10, 0, 0, this.radius);
+            gradient.addColorStop(0, '#ffffff');
+            gradient.addColorStop(0.2, this.color.stroke);
+            gradient.addColorStop(1, this.color.bg);
+
+            ctx.beginPath(); ctx.arc(0, 0, this.radius, 0, Math.PI * 2);
+            ctx.fillStyle = gradient; ctx.fill();
+            ctx.lineWidth = 3; ctx.strokeStyle = '#ffffff'; ctx.stroke();
+
+            ctx.shadowBlur = 0; ctx.beginPath();
+            ctx.ellipse(-25, -25, 15, 8, Math.PI / 4, 0, Math.PI * 2);
+            ctx.fillStyle = 'rgba(255, 255, 255, 0.6)'; ctx.fill();
+
+            ctx.fillStyle = "#ffffff"; ctx.font = "bold 20px 'Sarabun'";
+            ctx.textAlign = "center"; ctx.textBaseline = "middle";
+            ctx.shadowColor = "rgba(0,0,0,0.5)"; ctx.shadowBlur = 4;
+            
+            // นำระบบตัดคำออกเพื่อให้แสดงคำตอบสั้นที่ปรับปรุงใหม่ขึ้นครบทั้งประโยคแบบสวยงามพอดีคำ
+            ctx.fillText(this.text, 0, 0);
+        } else {
+            ctx.strokeStyle = this.color.stroke; ctx.lineWidth = 4;
+            ctx.beginPath();
+            for (let i = 0; i < 8; i++) {
+                let angle = (Math.PI * 2 / 8) * i;
+                let x1 = Math.cos(angle) * (this.radius * 0.5);
+                let y1 = Math.sin(angle) * (this.radius * 0.5);
+                let x2 = Math.cos(angle) * (this.radius * this.popScale);
+                let y2 = Math.sin(angle) * (this.radius * this.popScale);
+                ctx.moveTo(x1, y1); ctx.lineTo(x2, y2);
+            }
+            ctx.stroke();
+        }
+        ctx.restore();
+    }
+
+    checkHit(hx, hy) {
+        if (this.isPopped || isAnswerLocked) return false;
+        let dist = Math.hypot(this.x - hx, this.y - hy);
+        return dist < this.radius + 15; 
+    }
+}
+
+function generateRoundQuestions() {
+    let shuffled = [...fullQuestionBank].sort(() => 0.5 - Math.random());
+    roundQuestions = shuffled.slice(0, 5); 
+}
+
+function initQuestion() {
+    bubbles = [];
+    isAnswerLocked = false;
+    let qData = roundQuestions[currentQuestionIndex];
+    
+    let choicesWithIndex = qData.a.map((text, idx) => ({ text, originIndex: idx }));
+    choicesWithIndex.sort(() => 0.5 - Math.random());
+
+    for (let i = 0; i < choicesWithIndex.length; i++) {
+        let isCorrect = (choicesWithIndex[i].originIndex === qData.correct);
+        bubbles.push(new Bubble(choicesWithIndex[i].text, isCorrect, i));
+    }
+}
+
+let indexFingersList = [];
+let handsDataRaw = null;
+
+const hands = new Hands({
+    locateFile: (file) => `https://cdn.jsdelivr.net/npm/@mediapipe/hands/${file}`
+});
+hands.setOptions({ maxNumHands: 2, modelComplexity: 1, minDetectionConfidence: 0.6, minTrackingConfidence: 0.6 });
+
+hands.onResults((results) => {
+    handsDataRaw = results.multiHandLandmarks;
+    indexFingersList = []; 
+    
+    if (handsDataRaw && handsDataRaw.length > 0) {
+        handsDataRaw.forEach(hand => {
+            let rawX = hand[8].x;
+            let rawY = hand[8].y;
+            indexFingersList.push({
+                x: (1 - rawX) * canvas.width,
+                y: rawY * canvas.height
+            });
+        });
+    }
+});
+
+const camera = new Camera(video, {
+    onFrame: async () => { await hands.send({ image: video }); },
+    width: 640, height: 480
+});
+camera.start().then(() => {
+    document.getElementById('startBtn').innerText = "เข้าสู่บทเรียนสุดสนุก!";
+    document.getElementById('startBtn').disabled = false;
+    document.getElementById('loadingText').style.display = "none";
+});
+
+function gameLoop(timestamp) {
+    ctx.clearRect(0, 0, canvas.width, canvas.height);
+
+    ctx.save(); ctx.translate(canvas.width, 0); ctx.scale(-1, 1);
+    ctx.drawImage(video, 0, 0, canvas.width, canvas.height); ctx.restore();
+
+    if (gameState === "PLAY") {
+        if (!lastTime) lastTime = timestamp;
+        let elapsed = (timestamp - lastTime) / 1000;
+        lastTime = timestamp;
+        gameTimer -= elapsed;
+        
+        if (gameTimer <= 0) {
+            gameTimer = 0;
+            gameState = "GAMEOVER"; 
+        }
+
+        let qData = roundQuestions[currentQuestionIndex];
+
+        ctx.save(); ctx.shadowColor = "rgba(0, 0, 0, 0.3)"; ctx.shadowBlur = 15; ctx.shadowOffsetY = 5;
+        let boardGrad = ctx.createLinearGradient(20, 20, 20, 180);
+        boardGrad.addColorStop(0, "rgba(255, 255, 255, 0.95)"); boardGrad.addColorStop(1, "rgba(241, 242, 246, 0.95)");
+        ctx.fillStyle = boardGrad; ctx.beginPath(); ctx.roundRect(20, 20, canvas.width - 40, 160, 20); ctx.fill();
+        ctx.lineWidth = 4; ctx.strokeStyle = "#1e3c72"; ctx.stroke(); ctx.restore();
+
+        if (schoolLogo.complete && schoolLogo.naturalWidth !== 0) {
+            ctx.drawImage(schoolLogo, 35, 35, 130, 130);
+        }
+
+        ctx.fillStyle = "#1e3c72";
+        ctx.font = "bold 18px 'Mitr'";
+        ctx.textAlign = "left";
+        ctx.fillText("เกมตอบคำถามสุดมัน วันสุนทรภู่ | โรงเรียนบ้านหนองตะขบ", 185, 55);
+
+        ctx.fillStyle = qData.type === "ประวัติส่วนตัว" ? "#ff4757" : "#1e90ff";
+        ctx.font = "bold 16px 'Sarabun'";
+        ctx.fillText(`หมวด: ${qData.type} | ข้อที่ ${currentQuestionIndex + 1}/5`, 185, 85);
+
+        ctx.fillStyle = gameTimer < 10 ? "#ff4757" : "#2f3542";
+        ctx.font = "bold 20px 'Mitr'"; ctx.textAlign = "right";
+        ctx.fillText(`⏱️ ${Math.ceil(gameTimer)} วิ`, canvas.width - 160, 65);
+
+        ctx.fillStyle = "#2ed573"; ctx.font = "bold 22px 'Mitr'"; 
+        ctx.fillText(`คะแนน: ${score}`, canvas.width - 40, 65);
+
+        ctx.textAlign = "left"; ctx.fillStyle = "#2f3542"; ctx.font = "bold 26px 'Sarabun'";
+        ctx.fillText(qData.q, 185, 135);
+
+        for (let i = bubbles.length - 1; i >= 0; i--) {
+            let alive = bubbles[i].update();
+            if (!alive) {
+                bubbles.splice(i, 1);
+                continue;
+            }
+            bubbles[i].draw();
+        }
+
+        if (isAnswerLocked) {
+            lockTimer--;
+            if (lockTimer <= 0) {
+                nextQuestion();
+            }
+        }
+
+        if (handsDataRaw && handsDataRaw.length > 0) {
+            ctx.save(); ctx.lineWidth = 5; ctx.strokeStyle = "#00d2d3"; ctx.fillStyle = "#ffff26";
+            const connections = [
+                [0,1], [1,2], [2,3], [3,4], [0,5], [5,6], [6,7], [7,8],
+                [5,9], [9,10], [10,11], [11,12], [9,13], [13,14], [14,15], [15,16],
+                [13,17], [0,17], [17,18], [18,19], [19,20]
+            ];
+            
+            handsDataRaw.forEach(hand => {
+                connections.forEach(([i, j]) => {
+                    let pt1 = { x: (1 - hand[i].x) * canvas.width, y: hand[i].y * canvas.height };
+                    let pt2 = { x: (1 - hand[j].x) * canvas.width, y: hand[j].y * canvas.height };
+                    ctx.beginPath(); ctx.moveTo(pt1.x, pt1.y); ctx.lineTo(pt2.x, pt2.y); ctx.stroke();
+                });
+                hand.forEach(landmark => {
+                    let lx = (1 - landmark.x) * canvas.width; let ly = landmark.y * canvas.height;
+                    ctx.beginPath(); ctx.arc(lx, ly, 6, 0, Math.PI * 2); ctx.fill();
+                });
+            });
+            ctx.restore();
+        }
+
+        if (indexFingersList.length > 0) {
+            indexFingersList.forEach(fingerTip => {
+                ctx.save(); ctx.shadowColor = "#ffff26"; ctx.shadowBlur = 15;
+                ctx.fillStyle = "rgba(255, 255, 38, 0.8)"; ctx.strokeStyle = "#ffffff"; ctx.lineWidth = 3;
+                ctx.beginPath(); ctx.arc(fingerTip.x, fingerTip.y, 20, 0, Math.PI * 2);
+                ctx.fill(); ctx.stroke(); ctx.restore();
+
+                if (!isAnswerLocked) {
+                    bubbles.forEach(bubble => {
+                        if (bubble.checkHit(fingerTip.x, fingerTip.y)) {
+                            bubble.isPopped = true;
+                            playSound('pop');
+                            isAnswerLocked = true; 
+                            lockTimer = 90;        
+                            
+                            if (bubble.isCorrect) {
+                                score += 10;
+                                feedbackMessage = "🎉 ถูกต้องเก่งมากจ้า! (+10)";
+                                feedbackColor = "#2ed573";
+                                playSound('correct');
+                            } else {
+                                feedbackMessage = "❌ ยังไม่ถูกนะเด็กๆ ข้อนี้!";
+                                feedbackColor = "#ff4757";
+                                playSound('wrong');
+                            }
+                            feedbackTimer = 90;
+                        }
+                    });
+                }
+            });
+        }
+
+        if (feedbackTimer > 0) {
+            ctx.save(); ctx.font = "bold 38px 'Mitr'"; ctx.fillStyle = feedbackColor;
+            ctx.textAlign = "center"; ctx.shadowColor = "black"; ctx.shadowBlur = 10;
+            ctx.fillText(feedbackMessage, canvas.width / 2, canvas.height / 2); ctx.restore();
+            feedbackTimer--;
+        }
+
+    } else if (gameState === "GAMEOVER") {
+        ctx.fillStyle = "rgba(0, 0, 0, 0.85)"; ctx.fillRect(0, 0, canvas.width, canvas.height);
+        ctx.fillStyle = "#ffeaa7"; ctx.font = "bold 42px 'Mitr'"; ctx.textAlign = "center";
+        ctx.fillText("✨ จบเกมเก่งมากๆ เลยจ้า! ✨", canvas.width / 2, canvas.height / 2 - 80);
+        ctx.fillStyle = "#ffffff"; ctx.font = "bold 32px 'Sarabun'";
+        ctx.fillText(`น้องๆ ทำคะแนนได้ทั้งหมด: ${score} คะแนน`, canvas.width / 2, canvas.height / 2 - 10);
+        
+        restartBtn.style.display = "block";
+    }
+
+    requestAnimationFrame(gameLoop);
+}
+
+function nextQuestion() {
+    currentQuestionIndex++;
+    if (currentQuestionIndex < roundQuestions.length) {
+        initQuestion();
+    } else {
+        gameState = "GAMEOVER";
+    }
+}
+
+function startNewGame() {
+    restartBtn.style.display = "none";
+    gameState = "PLAY";
+    currentQuestionIndex = 0;
+    score = 0;
+    gameTimer = selectedRoundTime; 
+    lastTime = 0;
+    generateRoundQuestions(); 
+    initQuestion();
+}
+
+document.getElementById('startBtn').addEventListener('click', () => {
+    document.getElementById('startScreen').style.display = 'none';
+    audioCtx.resume();
+    startNewGame();
+});
+
+restartBtn.addEventListener('click', () => {
+    startNewGame();
+});
+
+requestAnimationFrame(gameLoop);
+</script>
+
+</body>
+</html>
